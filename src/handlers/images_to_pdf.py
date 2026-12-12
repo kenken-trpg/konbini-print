@@ -31,6 +31,7 @@ def process_images_to_pdf(
                 raise RuntimeError("キャンバス未設定のプリセットです。")
             pdf = images_to_pdf(
                 image_items,
+                crop_boxes=[f.crop_box for f in inputs if is_image(f.name)],
                 canvas=preset.canvas,
                 mode=options.fit_mode,
                 bg=options.bg,

@@ -13,6 +13,7 @@ class InputFile:
 
     name: str
     data: bytes
+    crop_box: tuple[int, int, int, int] | None = None
 
 
 @dataclass

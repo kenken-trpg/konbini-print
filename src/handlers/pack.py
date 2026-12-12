@@ -49,6 +49,7 @@ def process_pack(
                     result = convert_image(
                         src.data,
                         src.name,
+                        crop_box=src.crop_box,
                         canvas=variant.canvas,
                         mode=options.fit_mode,
                         bg=options.bg,

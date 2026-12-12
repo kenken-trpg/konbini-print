@@ -27,6 +27,7 @@ def process_image(
                 result = convert_image(
                     src.data,
                     src.name,
+                    crop_box=src.crop_box,
                     canvas=preset.canvas,
                     mode=options.fit_mode,
                     bg=options.bg,
