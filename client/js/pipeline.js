@@ -123,9 +123,10 @@ export async function expandInput(file, onProgress) {
     const pages = await rasterizePdfPages(file, file.name, {
       maxPages,
       targetLongPx,
-      onPage: (page, pageCount) => {
+      onPage: (page, pageCount, warning) => {
         onProgress?.(
-          `PDF「${file.name}」：${page} ページ目を写真にしています（全部で ${pageCount} ページ）`
+          `PDF「${file.name}」：${page} ページ目を写真にしています（全部で ${pageCount} ページ）` +
+            (warning ? ` ${warning}` : "")
         );
       },
     });

@@ -140,11 +140,11 @@ client/
 
 ### vendor 遅延
 
-- [ ] JPEG/PNG/WebP だけで開く → Network に `vendor/heic2any` / `vendor/pdfjs` / `vendor/jszip` が**出ない**
+- [x] JPEG/PNG/WebP だけで開く → Network に `vendor/heic2any` / `vendor/pdfjs` / `vendor/jszip` が**出ない**
 - [x] HEIC（`IMG_2145.HEIC`）で「整える」→ 読める／保存できる（初回 heic2any 読込含む想定）
-- [ ] PDF を選んで「整える」→ 初回だけ `pdf.min.mjs` + worker が読まれる
-- [ ] 「まとめて保存」→ 初回だけ `jszip.min.js` が読まれる
-- [ ] Google Fonts 等への通信が無い
+- [x] PDF を選んで「整える」→ 初回だけ `pdf.min.mjs` + worker が読まれる
+- [x] 「まとめて保存」→ 初回だけ `jszip.min.js` が読まれる
+- [x] Google Fonts 等への通信が無い
 
 ### iPhone 実機 HEIC（必須・CI 不可）
 
@@ -167,8 +167,8 @@ client/
 
 ### その他
 
-- [ ] ページ多め PDF：警告が出る／止まっても分かりやすいメッセージ
-- [ ] Tab → ファイル選択にフォーカスが移り、Enter/Space でピッカーが開く（a11y）
+- [x] ページ多め PDF：警告が出る／止まっても分かりやすいメッセージ
+- [x] Tab → ファイル選択にフォーカスが移り、Enter/Space でピッカーが開く（a11y）
 
 ## 方針（決定 2026-11-14）
 
