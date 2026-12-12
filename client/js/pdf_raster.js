@@ -11,6 +11,7 @@ const PDF_MAIN = new URL("../vendor/pdfjs/pdf.min.mjs", import.meta.url).href;
 const PDF_WORKER = new URL("../vendor/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
 
 let pdfjsPromise = null;
+let sharedWorker = null;
 
 async function loadPdfjs() {
   if (!pdfjsPromise) {
@@ -71,14 +72,19 @@ export async function rasterizePdfPages(
 
   const data = new Uint8Array(await blob.arrayBuffer());
   let doc;
+  let task;
   try {
-    doc = await pdfjs.getDocument({
+    sharedWorker ??= new pdfjs.PDFWorker();
+    task = pdfjs.getDocument({
+      worker: sharedWorker,
       data,
       useSystemFonts: true,
       // 多層防御: フォント描画で eval / new Function を使わせない
       isEvalSupported: false,
-    }).promise;
+    });
+    doc = await task.promise;
   } catch (err) {
+    await task?.destroy().catch(() => {});
     throw new Error(friendlyPdfError(err));
   }
 
@@ -93,8 +99,9 @@ export async function rasterizePdfPages(
     );
   }
   if (pageCount >= 8) {
-    warnParts.push("ページが多いと、途中で重くなったり止まったりすることがあります。");
+    warnParts.push("ページ数が多いため時間がかかります。途中で止まった場合は、PDF を分割して試してください。");
   }
+  const warning = warnParts.join(" ");
   // ページが多いほど解像度を抑えてメモリを節約
   let longPx = targetLongPx;
   if (limit >= 12) longPx = Math.min(longPx, 1400);
@@ -104,7 +111,7 @@ export async function rasterizePdfPages(
     for (let i = 1; i <= limit; i += 1) {
       if (typeof onPage === "function") {
         try {
-          onPage(i, pageCount);
+          onPage(i, pageCount, warning);
         } catch {
           /* ignore */
         }
@@ -144,7 +151,7 @@ export async function rasterizePdfPages(
           filename: pageName,
           page: i,
           pageCount,
-          warning: i === 1 && warnParts.length ? warnParts.join(" ") : null,
+          warning: i === 1 && warning ? warning : null,
         });
       } catch (err) {
         throw new Error(
@@ -170,7 +177,8 @@ export async function rasterizePdfPages(
       /* ignore */
     }
     try {
-      await doc.destroy?.();
+      // 文書の通信とデータだけを解放し、共有ワーカーは次の PDF に使う。
+      await task.destroy();
     } catch {
       /* ignore */
     }
