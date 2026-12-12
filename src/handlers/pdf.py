@@ -40,6 +40,7 @@ def process_pdf(
                 img_r = convert_image(
                     src.data,
                     src.name,
+                    crop_box=src.crop_box,
                     canvas=canvas,
                     mode=options.fit_mode,
                     bg=options.bg,

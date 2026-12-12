@@ -273,15 +273,17 @@ def images_to_pdf(
     max_bytes: int = MAX_FILE_BYTES,
     *,
     safe_inset: bool = False,
+    crop_boxes: list[tuple[int, int, int, int] | None] | None = None,
 ) -> PdfConvertResult:
     """画像群を A4 相当ページの PDF にまとめる."""
     warnings: list[str] = []
     pages: list[tuple[bytes, int, int]] = []
 
-    for data, name in items:
+    for i, (data, name) in enumerate(items):
         converted = convert_image(
             data,
             name,
+            crop_box=crop_boxes[i] if crop_boxes else None,
             canvas=canvas,
             mode=mode,
             bg=bg,

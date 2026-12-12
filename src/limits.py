@@ -112,7 +112,7 @@ def normalize_input_files(
         except ContentTypeError as exc:
             errors.append((f.name, str(exc)))
             continue
-        out.append(InputFile(name=new_name, data=f.data) if new_name != f.name else f)
+        out.append(InputFile(name=new_name, data=f.data, crop_box=f.crop_box) if new_name != f.name else f)
     return out, errors
 
 

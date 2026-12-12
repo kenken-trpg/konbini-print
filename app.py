@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from dataclasses import replace
+from PIL import ImageOps
+from src import office
 
 import streamlit as st
 
@@ -17,7 +20,7 @@ from src.config import (
 from src.dto import BatchResult, InputFile, OutputArtifact
 from src.filenames import SEVEN_FILENAME_CAUTION
 from src.fetch_url import UrlFetchError, fetch_public_url, parse_url_list, redact_url_for_log
-from src.image_convert import HEIC_AVAILABLE
+from src.image_convert import HEIC_AVAILABLE, load_image
 from src.limits import (
     ALLOW_URL_FETCH,
     MAX_DOWNLOAD_BYTES,
@@ -34,7 +37,7 @@ from src.logging_config import get_logger, log_exception, setup_logging
 from src.matrix import compatibility_matrix, matrix_as_table_rows
 from src.options import ProcessOptions
 from src.pipeline import process_files
-from src.precheck import probe_inputs
+from src.precheck import probe_inputs, split_advice
 from src.preview import add_safe_area_guide, preview_bytes_for_artifact
 from src.service_info import DISCLAIMER_MD, SERVICE_SPECS
 from src.targets import PDF_COMPAT_HONEST
@@ -403,6 +406,8 @@ def main() -> None:
         f"合計 {MAX_INPUT_TOTAL_BYTES // 1024 // 1024}MB"
         f"（1ファイルのアップロード上限も同 {MAX_INPUT_TOTAL_BYTES // 1024 // 1024}MB）"
     )
+    if office.ENABLED and preset.pipeline != "image":
+        st.caption("DOCX・XLSX・PPTX は隔離した LibreOffice で PDF 化します。印刷前に改ページとフォントをご確認ください。")
     uploads = st.file_uploader(
         "ファイルを選択（複数可）",
         type=[
@@ -416,6 +421,7 @@ def main() -> None:
             "tiff",
             "bmp",
             "gif",
+            *(office.EXTENSIONS if office.ENABLED and preset.pipeline != "image" else ()),
             "pdf",
         ],
         accept_multiple_files=True,
@@ -438,7 +444,11 @@ def main() -> None:
     )
 
     # 変換前チェック（アップロード分のみ・URL は変換時に取得）
+    crops = {}
     if uploads:
+        if len(uploads) > MAX_INPUT_FILES or sum(u.size for u in uploads) > MAX_INPUT_TOTAL_BYTES:
+            st.error("アップロードの件数または合計サイズが入力上限を超えています。")
+            st.stop()
         with st.expander("変換前チェック（アップロードファイル）", expanded=True):
             pre_inputs = [InputFile(name=u.name, data=u.getvalue()) for u in uploads]
             probes = probe_inputs(pre_inputs)
@@ -449,7 +459,8 @@ def main() -> None:
                     "形式": p.format_hint or "—",
                     "容量": p.size_label,
                     "寸法": p.dim_label,
-                    "出力名(予定)": p.sanitized_stem,
+                    "変換後の基本名": p.sanitized_stem,
+                    "名前変更": "あり" if p.name_will_change else "なし",
                     "注意": " / ".join(p.notes) if p.notes else "—",
                 }
                 for p in probes
@@ -461,10 +472,51 @@ def main() -> None:
             )
             st.caption(SEVEN_FILENAME_CAUTION)
 
+            if preset.pipeline != "image":
+                counts = [(p.name, p.page_count) for p in probes if p.page_count]
+                if preset.pipeline == "images_to_pdf":
+                    counts.append(("画像まとめ PDF", sum(p.kind == "image" for p in probes)))
+                for title, count in counts:
+                    advice = split_advice(count, split_pdf, pages_per_file)
+                    if advice:
+                        st.info(f"{title}（{count} ページ）　{advice}　分割設定は「オプション」から変更できます。")
+
+        for i, probe in enumerate(probes):
+            if not probe.width or not probe.height:
+                continue
+            key = f"trim_{uploads[i].file_id}_{i}"
+            if st.checkbox(f"手動トリミング　{probe.name}", key=key):
+                img = ImageOps.exif_transpose(load_image(pre_inputs[i].data, probe.name))
+                x, r = st.slider("左右の範囲（px）", 0, img.width, (0, img.width), key=key+"_x")
+                y, b = st.slider("上下の範囲（px）", 0, img.height, (0, img.height), key=key+"_y")
+                if x == r or y == b:
+                    st.warning("幅と高さを 1 px 以上にしてください。")
+                    st.stop()
+                crops[i] = (x, y, r, b)
+                preview = img.crop(crops[i])
+                preview.thumbnail((480, 360))
+                st.image(preview.convert("RGBA"), caption=f"切り抜き後 {r-x} × {b-y} px（フィット処理前）")
+
     has_input = bool(uploads) or bool(url_text.strip())
     if st.button("変換する", type="primary", disabled=not has_input):
         inputs, fetch_errors = _collect_inputs(uploads, url_text)
 
+        prepared = []
+        total = 0
+        for i, src in enumerate(inputs):
+            try:
+                item = replace(src, crop_box=crops.get(i))
+                if i < len(uploads or []) and Path(src.name).suffix.lower()[1:] in office.EXTENSIONS:
+                    if not office.ENABLED or preset.pipeline == "image":
+                        raise ValueError("Office 変換には PDF 対応プリセットと変換環境が必要です。")
+                    item = office.office_pdf(src)
+                if would_exceed_input_total(total, len(item.data)):
+                    raise ValueError("変換後の合計サイズが入力上限を超えます。")
+                total += len(item.data)
+                prepared.append(item)
+            except ValueError as exc:
+                fetch_errors.append((src.name, str(exc)))
+        inputs = prepared
         if not inputs and fetch_errors:
             for src, msg in fetch_errors:
                 st.error(f"**{src}**: {msg}")
@@ -521,6 +573,7 @@ def main() -> None:
             len(batch.skipped),
         )
         _store_batch(batch, source_thumbs)
+        st.session_state["output_service"] = preset.service
         st.session_state["show_safe_guide"] = show_safe_guide
 
     batch: BatchResult | None = st.session_state.get(_SESSION_BATCH)
@@ -663,6 +716,13 @@ def main() -> None:
                     )
                 else:
                     st.caption("個別 DL 不可（上の ZIP を利用）")
+
+    st.subheader("印刷を予約する")
+    st.write("① 印刷するファイルを保存　② ZIP は展開　③ 公式サイトでファイルと用紙を選択　④ 発行された番号を控えて店頭へ")
+    st.caption("ファイルは自動送信されません。予約はリンク先で完了してください。")
+    for spec in SERVICE_SPECS:
+        if st.session_state.get("output_service", "both") in ("both", spec["id"]):
+            st.link_button(spec["name"] + " を開く", spec["links"][0].url)
 
 
 if __name__ == "__main__":

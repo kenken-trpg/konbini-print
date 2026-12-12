@@ -7,6 +7,11 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageOps
 
+try:
+    from PIL import ImageCms
+except ImportError:
+    ImageCms = None
+
 from .config import (
     DEFAULT_BG,
     DEFAULT_JPEG_QUALITY,
@@ -226,13 +231,29 @@ def convert_image(
     *,
     safe_inset: bool = False,
     safe_inset_ratio: float = 0.03,
+    crop_box: tuple[int, int, int, int] | None = None,
 ) -> ImageConvertResult:
     img = load_image(data, filename)
     warnings: list[str] = []
+    if crop_box is not None:
+        img = ImageOps.exif_transpose(img)
+        x, y, right, bottom = crop_box
+        if not (0 <= x < right <= img.width and 0 <= y < bottom <= img.height):
+            raise ValueError("トリミング範囲が画像の外または空です。")
+        img = img.crop(crop_box)
     if img.mode == "CMYK":
-        warnings.append(
-            "CMYK を RGB に変換しました（色が変わることがあります）。"
-        )
+        img = ImageOps.exif_transpose(img)
+        profile = img.info.get("icc_profile")
+        if profile and ImageCms is not None:
+            try:
+                img = ImageCms.profileToProfile(
+                    img, io.BytesIO(profile), ImageCms.createProfile("sRGB"), outputMode="RGB"
+                )
+                warnings.append("埋め込み ICC を使用して CMYK から sRGB へ変換しました。")
+            except (ImageCms.PyCMSError, OSError, ValueError, TypeError, RuntimeError):
+                warnings.append("ICC を適用できないため標準の RGB 変換を使用します。")
+        if img.mode == "CMYK":
+            warnings.append("CMYK を RGB に変換しました（色が変わることがあります）。")
 
     if canvas is None:
         rgb = _to_rgb(img, bg)
